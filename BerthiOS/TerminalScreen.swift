@@ -66,6 +66,9 @@ struct TerminalScreen: View {
                 let created = IOSTerminalSession(spec: spec)
                 created.transientPassword = transientPassword
                 session = created
+                #if DEBUG
+                IOSAcceptanceTest.onSession?(created)
+                #endif
             }
         }
         .onDisappear {
@@ -361,6 +364,9 @@ private struct TerminalHostingView: UIViewRepresentable {
         ScrollbackPrefs.apply(to: view)
         view.backgroundColor = ThemeStore.shared.current.backgroundNSColor
 
+        #if DEBUG
+        IOSAcceptanceTest.terminalView = view
+        #endif
         session.onOutput = { [weak view] bytes in
             view?.feed(byteArray: bytes[...])
         }

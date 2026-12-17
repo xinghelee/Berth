@@ -13,10 +13,23 @@ struct BerthiOSApp: App {
 
     var body: some Scene {
         WindowGroup {
-            HostListView()
+            rootView
                 .tint(theme.current.accentColor)
                 .preferredColorScheme(theme.current.isDark ? .dark : .light)
         }
         .modelContainer(container)
+    }
+
+    @ViewBuilder @MainActor
+    private var rootView: some View {
+        #if DEBUG
+        if IOSAcceptanceTest.isEnabled {
+            IOSAcceptanceTest.rootView()
+        } else {
+            HostListView()
+        }
+        #else
+        HostListView()
+        #endif
     }
 }
