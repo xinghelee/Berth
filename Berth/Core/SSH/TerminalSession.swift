@@ -87,8 +87,6 @@ final class TerminalSession: Identifiable {
     /// 是否有可复制的命令输出(驱动菜单/状态栏可用态)
     private(set) var hasCommandOutput = false
     /// scroll-invariant 行号的已知边界(增量探测,避免每个提示符全量扫描)
-    @ObservationIgnored private var siLower = 0
-    @ObservationIgnored private var siUpper = 0
     @ObservationIgnored private var osc133 = OSC133Scanner()
     /// 远端当前工作目录(OSC 7 上报),重连后用于自动 cd 回去
     /// OSC 7 报上来的远端当前目录。参与 Observation:SFTP 面板要跟着它走
@@ -516,18 +514,10 @@ final class TerminalSession: Identifiable {
     /// 换行当作立即执行，和 AI 代码卡片“写入、不自动回车”的承诺保持一致。
     func pasteText(_ text: String) {
         guard !text.isEmpty else { return }
-        sendText(TerminalPasteEncoder.encode(text, bracketed: terminalView.getTerminal().bracketedPasteMode))
+        sendText(TerminalPasteEncoder.encode(text, bracketed: terminalView.bracketedPasteEnabled))
     }
 
     // MARK: - 命令位置标记(OSC 133 提示符 → ⌘↑/⌘↓ 跳转)
-
-    /// 增量刷新 scroll-invariant 行号边界:上界随输出前进,下界随 scrollback 修剪上移
-    private func refreshScrollInvariantBounds() {
-        let terminal = terminalView.getTerminal()
-        while terminal.getScrollInvariantLine(row: siUpper) != nil { siUpper += 1 }
-        while siLower < siUpper, terminal.getScrollInvariantLine(row: siLower) == nil { siLower += 1 }
-        while terminal.getScrollInvariantLine(row: siLower - 1) != nil { siLower -= 1 }
-    }
 
     /// 记录一个提示符行(scroll-invariant),供命令间跳转
     // MARK: - 会话录制
@@ -575,10 +565,7 @@ final class TerminalSession: Identifiable {
 
     /// 光标当前所在的 scroll-invariant 行号
     private func currentScrollInvariantRow() -> Int {
-        refreshScrollInvariantBounds()
-        let terminal = terminalView.getTerminal()
-        let viewportTop = max(siLower, siUpper - terminal.rows)
-        return viewportTop + terminal.buffer.y
+        terminalView.bufferMetrics()?.cursorRow ?? 0
     }
 
     private func recordCommandMark() {
@@ -604,12 +591,7 @@ final class TerminalSession: Identifiable {
     @discardableResult
     func copyLastCommandOutput() -> Bool {
         guard let last = commandOutputs.last else { return false }
-        let terminal = terminalView.getTerminal()
-        var lines: [String] = []
-        for row in last.start..<last.end {
-            guard let line = terminal.getScrollInvariantLine(row: row) else { continue }
-            lines.append(line.translateToString(trimRight: true))
-        }
+        var lines = terminalView.lineTexts(last.start..<last.end).map(\.text)
         // 去掉尾部空行
         while lines.last?.isEmpty == true { lines.removeLast() }
         guard !lines.isEmpty else { return false }
@@ -626,11 +608,10 @@ final class TerminalSession: Identifiable {
 
     private func jumpToCommand(direction: Int) {
         guard !commandMarks.isEmpty else { return }
-        refreshScrollInvariantBounds()
-        let terminal = terminalView.getTerminal()
+        guard let metrics = terminalView.bufferMetrics(),
+              let currentTop = terminalView.viewportTopRow() else { return }
         // 修剪后已失效的旧标记一并清掉
-        commandMarks.removeAll { $0 < siLower }
-        let currentTop = siLower + terminal.buffer.yDisp
+        commandMarks.removeAll { $0 < metrics.firstRow }
         let target = direction < 0
             ? commandMarks.last(where: { $0 < currentTop })
             : commandMarks.first(where: { $0 > currentTop })
@@ -638,8 +619,8 @@ final class TerminalSession: Identifiable {
             if direction > 0 { terminalView.scroll(toPosition: 1) }
             return
         }
-        let maxScrollback = max((siUpper - siLower) - terminal.rows, 1)
-        let position = Double(target - siLower) / Double(maxScrollback)
+        let maxScrollback = max((metrics.endRow - metrics.firstRow) - metrics.rows, 1)
+        let position = Double(target - metrics.firstRow) / Double(maxScrollback)
         terminalView.scroll(toPosition: min(max(position, 0), 1))
     }
 
@@ -1198,7 +1179,7 @@ final class TerminalSession: Identifiable {
         self.client = client
         self.connection = connection
 
-        let term = terminalView.getTerminal()
+        let term = terminalView.terminalDimensions
         let ptyRequest = SSHChannelRequestEvent.PseudoTerminalRequest(
             wantReply: true,
             term: "xterm-256color",
@@ -1356,7 +1337,7 @@ final class TerminalSession: Identifiable {
         guard FileManager.default.isExecutableFile(atPath: shell) else {
             throw SessionError.localShellFailed(shell)
         }
-        let term = terminalView.getTerminal()
+        let term = terminalView.terminalDimensions
         var env = Terminal.getEnvironmentVariables(termName: "xterm-256color")
         env.append("SHELL=\(shell)")
         env.append("TERM_PROGRAM=Berth")
@@ -1578,7 +1559,7 @@ extension TerminalSession: TerminalViewDelegate {
     /// sizeChanged 会被丢掉(那时 writer 还是 nil),远端/本地 PTY 就停在开channel
     /// 时的旧尺寸上,表现为折行列数与画面对不上。
     private func syncTerminalSize() {
-        let term = terminalView.getTerminal()
+        let term = terminalView.terminalDimensions
         guard term.cols > 0, term.rows > 0 else { return }
         _ = stdinWriter?.yield(.resize(cols: term.cols, rows: term.rows))
     }
@@ -1630,7 +1611,17 @@ extension TerminalSession: TerminalViewDelegate {
     }
 
     /// ⌘点击链接:http/https/ftp/mailto/file 用默认应用打开;补全裸域名的协议头
+    /// SwiftTerm 1.99 的默认实现先走它自己的链接策略(自定义 scheme 弹确认框)再回调旧方法;
+    /// 链接来自远端,直接按 Berth 的白名单处理,不让 SwiftTerm 先弹一个注定被拒的确认框
+    func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
+        openRemoteLink(request.link)
+    }
+
     nonisolated func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+        openRemoteLink(link)
+    }
+
+    private nonisolated func openRemoteLink(_ link: String) {
         var s = link.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return }
         // 裸域名(www. 开头或含点无协议)补 https://

@@ -63,7 +63,7 @@ struct StatusBarView: View {
                 Text(context.date.formatted(date: .omitted, time: .standard))
                     .foregroundStyle(.secondary)
                 separatorDot
-                Text("\(session.terminalView.getTerminal().cols)×\(session.terminalView.getTerminal().rows)")
+                Text("\(session.terminalView.terminalDimensions.cols)×\(session.terminalView.terminalDimensions.rows)")
                     .foregroundStyle(.tertiary)
                     .help("终端列数 × 行数")
             }

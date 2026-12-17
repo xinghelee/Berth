@@ -66,6 +66,9 @@ struct TerminalScreen: View {
                 let created = IOSTerminalSession(spec: spec)
                 created.transientPassword = transientPassword
                 session = created
+                #if DEBUG
+                IOSAcceptanceTest.onSession?(created)
+                #endif
             }
         }
         .onDisappear {
@@ -361,10 +364,13 @@ private struct TerminalHostingView: UIViewRepresentable {
         ScrollbackPrefs.apply(to: view)
         view.backgroundColor = ThemeStore.shared.current.backgroundNSColor
 
+        #if DEBUG
+        IOSAcceptanceTest.terminalView = view
+        #endif
         session.onOutput = { [weak view] bytes in
             view?.feed(byteArray: bytes[...])
         }
-        let term = view.getTerminal()
+        let term = view.terminalDimensions
         session.start(cols: term.cols, rows: term.rows)
         return view
     }
@@ -400,6 +406,9 @@ private struct TerminalHostingView: UIViewRepresentable {
         func setTerminalTitle(source: SwiftTerm.TerminalView, title: String) {}
         func hostCurrentDirectoryUpdate(source: SwiftTerm.TerminalView, directory: String?) {}
         func scrolled(source: SwiftTerm.TerminalView, position: Double) {}
+        func requestOpenLink(source: SwiftTerm.TerminalView, request: TerminalLinkRequest) {
+            requestOpenLink(source: source, link: request.link, params: request.params)
+        }
         func requestOpenLink(source: SwiftTerm.TerminalView, link: String, params: [String: String]) {
             // 链接文本来自远端(OSC 8 / 自动识别):只放行网页与邮件,
             // 不让服务器借 tel:/sms:/shortcuts: 等 scheme 拉起其它 app

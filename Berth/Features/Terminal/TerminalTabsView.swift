@@ -527,7 +527,7 @@ private struct PaneTreeView: View {
     /// 该侧终端一个字符格的大小(拖拽步进用);取不到就给个保守值
     private func cellStep(axis: SplitAxis, of node: PaneNode) -> CGFloat {
         guard let view = sessionManager.session(node.firstLeaf)?.terminalView else { return 8 }
-        let terminal = view.getTerminal()
+        let terminal = view.terminalDimensions
         if axis == .horizontal {
             return max(view.frame.width / CGFloat(max(terminal.cols, 1)), 4)
         }

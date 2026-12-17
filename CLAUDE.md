@@ -6,7 +6,9 @@
 
 - Swift + SwiftUI(AppKit 桥接终端视图),SPM 依赖管理
 - SSH: [Citadel](https://github.com/orlandos-nl/Citadel) **已 vendor 到 `vendor/Citadel`(基线 0.12.0)+ 打补丁**;nio-ssh fork 也 vendor 在 `vendor/swift-nio-ssh`。补丁让 RSA 用 rsa-sha2-512 签名,详见 `vendor/PATCHES.md`。升级需重新 vendor 并重放补丁
-- 终端模拟: [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) 1.14+(含 Metal GPU 渲染后端)
+- 终端模拟: [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) 1.99.6(钉死版本;含 Metal GPU 渲染后端)。
+  1.99 不再公开 `Terminal`,读缓冲区走 `TerminalBufferAccess.swift` 里的快照封装;
+  `BERTH_WINDOW_SNAPSHOT` 自截图(cacheDisplay)拍不到 1.99 的图层渲染,终端区域显示为白底,视觉验收用 `screencapture`
 - ⚠️ 最低系统 **macOS 15**(规格原定 14,但 Citadel 的 `withPTY`/`TTYOutput` API 标注 `@available(macOS 15.0+)`)
 
 ## RSA 密钥支持(已通过 vendor 补丁解决)
@@ -27,6 +29,10 @@ xcodegen generate                 # 修改 project.yml 或增删文件后重新�
 xcodebuildmcp macos build --project-path Berth.xcodeproj --scheme Berth
 xcodebuildmcp macos build-and-run --project-path Berth.xcodeproj --scheme Berth
 ```
+
+SwiftTerm 1.99 的库 target 挂了构建插件 `SwiftTermBuildInfoPlugin`(生成版本信息与 terminfo 应答表):
+Xcode 里首次构建要点一次「Trust & Enable」;命令行 `xcodebuild`(含 archive)加 `-skipPackagePluginValidation`,
+`xcodebuildmcp` 加 `--extra-args=-skipPackagePluginValidation`。
 
 SwiftTerm ≥1.12 的 Metal shader 编译需 Xcode Metal 工具链(已安装:`xcodebuild -showComponent metalToolchain` 应为 installed)。若换机重装,用 `xcodebuild -downloadComponent metalToolchain` 补装。
 
@@ -149,6 +155,10 @@ BERTH_M1_AUTOTEST=1 BERTH_TRANSIENT_STORE=1 \
   - [x] 共享核心:Models/Storage/Parsing/SSH 层(HostSpec、KnownHosts、ProxyConnector、PortForwardService、KeyStore、TerminalTheme 已跨平台化,iOS 上 `typealias NSColor = UIColor`)
   - [x] 已具备:主机列表(分组/标签色/生产警戒)、完整主机编辑器(密码/密钥库认证、跳板机、HTTP/SOCKS5 代理、端口转发、启动命令)、SwiftTerm 终端(含按键条)、known_hosts 指纹确认、⚡ 快速连接(ssh 命令解析)、密钥管理(生成/导入)、Snippets({{变量}})、服务器信息面板、20 套主题、中英本地化
   - [x] 模拟器真机验收:连 127.0.0.1:2222 test sshd,建主机→指纹信任→shell 命令回显→信息面板全通
+  - [x] 自动化验收 `BERTH_IOS_AUTOTEST`(`BerthiOS/Debug/`,仅 Debug):`simctl launch` 前缀 `SIMCTL_CHILD_` 传
+    `BERTH_TEST_HOST/PORT/USER/PASSWORD/DUMP`,自动信任主机密钥 → 命令求值 → PTY 尺寸比对 → 进出 vi 备用屏,
+    结果在 `<dump>.log`。Xcode 27 没有独立 Simulator.app,xcodebuildmcp 的合成点击在 iOS 27 模拟器上不生效,
+    iOS 回归靠这个入口
   - [x] SFTP 面板(`SFTPSheetIOS`,与 Mac 共用 `SFTPBrowser` 核心——已跨平台化并加入 iOS
     编译源):浏览/上传(Files app)/下载分享/重命名/删除/新建目录/路径跳转/文本预览/传输进度。
     终端工具栏 📁 入口,复用会话连接开子通道。模拟器验收:连接→列目录→进目录→预览全通

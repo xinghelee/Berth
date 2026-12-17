@@ -284,7 +284,7 @@ final class BerthTerminalView: SwiftTerm.TerminalView {
 
     /// 路径粘贴不走 super.paste(那条路只认字符串),按终端当前括号粘贴模式自己包
     private func sendAsPaste(_ text: String) {
-        let payload = TerminalPasteEncoder.encode(text, bracketed: getTerminal().bracketedPasteMode)
+        let payload = TerminalPasteEncoder.encode(text, bracketed: bracketedPasteEnabled)
         MainActor.assumeIsolated {
             if let id = focusSessionID, let session = SessionManager.shared.session(id) {
                 session.sendText(payload)

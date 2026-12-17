@@ -10,6 +10,7 @@ final class TerminalSearchModel {
     private(set) var matches: [Int] = []   // scroll-invariant row 号
     private(set) var currentIndex = 0
     private(set) var totalScanned = 0
+    private var scannedFirstRow = 0
 
     weak var terminalView: TerminalView?
 
@@ -28,23 +29,11 @@ final class TerminalSearchModel {
         matches = []
         currentIndex = 0
         guard let terminalView, !query.isEmpty else { return }
-        let terminal = terminalView.getTerminal()
         let needle = query.lowercased()
-
-        // scroll-invariant 行是连续区间,从命中的第一行向两端扩展找到边界
-        var lower = 0
-        while terminal.getScrollInvariantLine(row: lower - 1) != nil, lower > -100_000 { lower -= 1 }
-        var upper = 0
-        while terminal.getScrollInvariantLine(row: upper) != nil, upper < 100_000 { upper += 1 }
-
-        var found: [Int] = []
-        for row in lower..<upper {
-            guard let line = terminal.getScrollInvariantLine(row: row) else { continue }
-            if line.translateToString(trimRight: true).lowercased().contains(needle) {
-                found.append(row)
-            }
-        }
-        totalScanned = upper - lower
+        let lines = terminalView.allLineTexts()
+        let found = lines.filter { $0.text.lowercased().contains(needle) }.map(\.row)
+        scannedFirstRow = lines.first?.row ?? 0
+        totalScanned = lines.count
         matches = found
         if !matches.isEmpty {
             currentIndex = matches.count - 1 // 默认定位到最近(最下)一条
@@ -67,9 +56,7 @@ final class TerminalSearchModel {
     private func scrollToCurrent() {
         guard let terminalView, matches.indices.contains(currentIndex), totalScanned > 1 else { return }
         let row = matches[currentIndex]
-        var lower = 0
-        while terminalView.getTerminal().getScrollInvariantLine(row: lower - 1) != nil, lower > -100_000 { lower -= 1 }
-        let position = Double(row - lower) / Double(max(totalScanned - 1, 1))
+        let position = Double(row - scannedFirstRow) / Double(max(totalScanned - 1, 1))
         terminalView.scroll(toPosition: min(max(position, 0), 1))
     }
 }

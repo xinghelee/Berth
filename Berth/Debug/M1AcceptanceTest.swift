@@ -107,7 +107,7 @@ enum M1AcceptanceTest {
     }
 
     private static func dump(_ session: TerminalSession, to path: String) {
-        let terminal = session.terminalView.getTerminal()
+        let terminal = session.terminalView
         try? terminal.getBufferAsData(kind: .normal).write(to: URL(fileURLWithPath: path + ".normal"))
         try? terminal.getBufferAsData(kind: .alt).write(to: URL(fileURLWithPath: path + ".alt"))
     }
