@@ -85,6 +85,7 @@ struct DirectConnectSheet: View {
                 privateKeyPath: authMethod == .privateKeyFile ? privateKeyPath : nil
             )
             host.lastConnectedAt = Date()
+            host.sortOrder = Host.nextSortOrder(in: modelContext)
             modelContext.insert(host)
             if authMethod == .password, !password.isEmpty {
                 try? KeychainStore.save(password, account: KeychainStore.passwordAccount(for: host.id))

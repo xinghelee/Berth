@@ -142,10 +142,13 @@ final class SSHConfigService {
         // 复用旧实例保持 lastConnectedAt/osName 等运行期状态;config 已删的自然淘汰
         var previous = Dictionary(mirrorHosts.map { ($0.label, $0) }, uniquingKeysWith: { first, _ in first })
 
-        mirrorHosts = parsed.map { entry in
+        let savedOrder = Self.loadMirrorOrder()
+        mirrorHosts = parsed.enumerated().map { index, entry in
             let host = previous.removeValue(forKey: entry.alias)
                 ?? Host(id: Self.mirrorID(alias: entry.alias),
                         label: entry.alias, hostname: entry.hostname, username: "", source: .sshConfig)
+            // issue #53:侧栏拖排后的位置存本机;没排过的按 config 顺序垫在托管主机之后
+            host.sortOrder = savedOrder[host.id] ?? Self.unorderedMirrorBase + index
             host.hostname = entry.hostname
             host.port = entry.port ?? 22
             host.username = entry.user ?? NSUserName()
@@ -169,6 +172,25 @@ final class SSHConfigService {
             host.note = entry.proxyJump.map { String(localized: "ProxyJump \($0)(跳板机连接将在后续版本支持)") } ?? ""
             return host
         }
+    }
+
+    /// 镜像主机不入库,侧栏拖排的位置与工作空间归属一样存本机(id 按 alias 决定性派生)
+    private static let mirrorOrderKey = "sidebar.mirrorHostOrder"
+    /// 从没拖排过的镜像主机排在所有托管主机之后(托管主机的 sortOrder 远小于它)
+    private static let unorderedMirrorBase = 1_000_000
+
+    private static func loadMirrorOrder() -> [UUID: Int] {
+        guard let stored = UserDefaults.standard.dictionary(forKey: mirrorOrderKey) as? [String: Int] else { return [:] }
+        return stored.reduce(into: [:]) { result, pair in
+            if let id = UUID(uuidString: pair.key) { result[id] = pair.value }
+        }
+    }
+
+    /// 侧栏拖排落定后写回;只记仍在侧栏里的镜像主机
+    func saveMirrorOrder(_ order: [UUID: Int]) {
+        var stored = UserDefaults.standard.dictionary(forKey: Self.mirrorOrderKey) as? [String: Int] ?? [:]
+        for (id, rank) in order { stored[id.uuidString] = rank }
+        UserDefaults.standard.set(stored, forKey: Self.mirrorOrderKey)
     }
 
     /// config 未指定 IdentityFile 时,按 ssh 默认顺序找一把存在的钥匙。

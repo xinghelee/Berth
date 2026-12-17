@@ -434,6 +434,7 @@ struct HostEditorView: View {
             }
         } else {
             target = Host(label: "", hostname: "", username: "")
+            target.sortOrder = Host.nextSortOrder(in: modelContext)
             modelContext.insert(target)
         }
 
@@ -535,6 +536,7 @@ struct HostEditorView: View {
             if host.modelContext == nil { modelContext.insert(host) }
         } else {
             target = Host(label: "", hostname: "", username: "")
+            target.sortOrder = Host.nextSortOrder(in: modelContext)
             modelContext.insert(target)
         }
         let displayLabel = label.trimmingCharacters(in: .whitespaces)

@@ -114,6 +114,14 @@ final class Host {
         self.createdAt = Date()
     }
 
+    /// 新建主机排到托管列表末尾(issue #53:拖排过之后 sortOrder 是 0…n,
+    /// 新主机若还用默认 0 会插到最前)
+    static func nextSortOrder(in context: ModelContext) -> Int {
+        var descriptor = FetchDescriptor<Host>(sortBy: [SortDescriptor(\.sortOrder, order: .reverse)])
+        descriptor.fetchLimit = 1
+        return ((try? context.fetch(descriptor))?.first?.sortOrder ?? -1) + 1
+    }
+
     /// 代理值的读写(桥接拍平字段 ↔ ProxyConfig)
     var proxy: ProxyConfig {
         get {
