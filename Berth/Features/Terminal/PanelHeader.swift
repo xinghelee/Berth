@@ -128,14 +128,19 @@ struct RaisedCapsule: View {
 /// 行/chip 的 AppKit 事件层:SwiftUI 手势在 macOS 15 上抢不过窗口拖拽,
 /// 且双击判定会拖慢单击。真 NSView 按下即响应;右键返回 nil 交还 .contextMenu。
 /// 可选水平拖拽回调(窗口坐标 ΔX,4pt 死区)驱动标签重排 —— DragGesture 版
-/// 只在 macOS 26 生效,AppKit 层新老系统行为一致。
+/// 只在 macOS 26 生效,AppKit 层新老系统行为一致;纵向版(ΔY,向下为正)驱动
+/// 侧栏主机行重排(issue #53,手感移植自 Termite 项目行)。
 struct PressMouseLayer: NSViewRepresentable {
     let onPress: () -> Void
     /// ⌘ 点按(没给就退回 onPress):侧栏用它「再开一条同主机连接」
     var onCommandPress: (() -> Void)?
     var onDoubleClick: (() -> Void)?
     var onDragChanged: ((CGFloat) -> Void)?
+    /// 纵向拖拽(ΔY,SwiftUI 向下为正);给了它死区就按纵向判定
+    var onVerticalDragChanged: ((CGFloat) -> Void)?
     var onDragEnded: (() -> Void)?
+    /// 普通单击松开且没拖动:侧栏把「拨号」挪到这里,按住拖排不会顺手连上主机
+    var onRelease: (() -> Void)?
 
     func makeNSView(context: Context) -> MouseView {
         let view = MouseView()
@@ -152,7 +157,9 @@ struct PressMouseLayer: NSViewRepresentable {
         view.onCommandPress = onCommandPress
         view.onDoubleClick = onDoubleClick
         view.onDragChanged = onDragChanged
+        view.onVerticalDragChanged = onVerticalDragChanged
         view.onDragEnded = onDragEnded
+        view.onRelease = onRelease
     }
 
     final class MouseView: NSView {
@@ -160,9 +167,13 @@ struct PressMouseLayer: NSViewRepresentable {
         var onCommandPress: (() -> Void)?
         var onDoubleClick: (() -> Void)?
         var onDragChanged: ((CGFloat) -> Void)?
+        var onVerticalDragChanged: ((CGFloat) -> Void)?
         var onDragEnded: (() -> Void)?
-        private var downX: CGFloat = 0
+        var onRelease: (() -> Void)?
+        private var downPoint: CGPoint = .zero
         private var dragging = false
+        /// 本次按下走的是普通 onPress(非双击/⌘):只有这种松开才报 onRelease
+        private var plainPress = false
 
         override var mouseDownCanMoveWindow: Bool { false }
         /// 后台窗口一击即选(原生列表行为),不用先点一下激活窗口
@@ -171,8 +182,9 @@ struct PressMouseLayer: NSViewRepresentable {
         override func menu(for event: NSEvent) -> NSMenu? { nil }
 
         override func mouseDown(with event: NSEvent) {
-            downX = event.locationInWindow.x
+            downPoint = event.locationInWindow
             dragging = false
+            plainPress = false
             if event.clickCount == 2, let onDoubleClick {
                 onDoubleClick()
             } else if event.clickCount == 1, event.modifierFlags.contains(.command), let onCommandPress {
@@ -180,22 +192,32 @@ struct PressMouseLayer: NSViewRepresentable {
                 // 会把动作触发两次(侧栏一个手势开出两条连接)
                 onCommandPress()
             } else {
+                plainPress = true
                 onPress?()  // 首击已选中,拖拽/连击都落在已选中的目标上
             }
         }
 
         override func mouseDragged(with event: NSEvent) {
-            guard onDragChanged != nil else { return }
-            let delta = event.locationInWindow.x - downX
+            guard onDragChanged != nil || onVerticalDragChanged != nil else { return }
+            let deltaX = event.locationInWindow.x - downPoint.x
+            // AppKit 窗口坐标 y 向上,翻转成 SwiftUI 的向下为正
+            let deltaY = downPoint.y - event.locationInWindow.y
             // 4pt 死区:点按时的手抖不触发重排
-            if !dragging, abs(delta) < 4 { return }
+            let primary = onVerticalDragChanged != nil ? deltaY : deltaX
+            if !dragging, abs(primary) < 4 { return }
             dragging = true
-            onDragChanged?(delta)
+            onDragChanged?(deltaX)
+            onVerticalDragChanged?(deltaY)
         }
 
         override func mouseUp(with event: NSEvent) {
-            if dragging { onDragEnded?() }
+            if dragging {
+                onDragEnded?()
+            } else if plainPress {
+                onRelease?()
+            }
             dragging = false
+            plainPress = false
         }
     }
 }

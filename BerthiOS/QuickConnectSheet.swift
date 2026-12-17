@@ -77,6 +77,7 @@ struct QuickConnectSheet: View {
                 port: port,
                 username: username
             )
+            host.sortOrder = Host.nextSortOrder(in: modelContext)
             modelContext.insert(host)
             if !password.isEmpty {
                 try? KeychainStore.save(password, account: KeychainStore.passwordAccount(for: host.id))

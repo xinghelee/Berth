@@ -280,6 +280,7 @@ struct HostEditorIOS: View {
                 authMethod: authMethod,
                 keyID: authMethod == .storedKey ? keyID : nil
             )
+            target.sortOrder = Host.nextSortOrder(in: modelContext)
             modelContext.insert(target)
         }
         target.jumpHostID = jumpHostID

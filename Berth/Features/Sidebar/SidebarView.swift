@@ -9,15 +9,36 @@ struct SidebarView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(SessionManager.self) private var sessionManager
     @Environment(\.openWindow) private var openWindow
-    @Query(sort: \Host.sortOrder) private var storedHosts: [Host]
+    /// createdAt 兜底:从没拖排过的主机 sortOrder 全是 0,按添加顺序排
+    @Query(sort: [SortDescriptor(\Host.sortOrder), SortDescriptor(\Host.createdAt)]) private var storedHosts: [Host]
     @Query(sort: \HostGroup.sortOrder) private var groups: [HostGroup]
     @State private var spaceStore = SpaceStore.shared
     @AppStorage(SettingsKeys.demoMode) private var demoMode = false
 
     /// 托管主机(库)+ config 镜像(内存);演示模式下换内置示例(防录屏/截图泄漏)
+    /// 两路合并后按 sortOrder 排(issue #53 拖排可以把镜像主机插到托管主机之间),
+    /// 同序按原顺序稳定
     private var allHosts: [Host] {
-        demoMode ? DemoMode.samples : storedHosts + SSHConfigService.shared.mirrorHosts
+        if demoMode { return DemoMode.samples }
+        return (storedHosts + SSHConfigService.shared.mirrorHosts)
+            .enumerated()
+            .sorted { ($0.element.sortOrder, $0.offset) < ($1.element.sortOrder, $1.offset) }
+            .map(\.element)
     }
+
+    // 纵向拖排(issue #53,状态机移植自 Termite 项目行):AppKit 事件层上报 ΔY,
+    // 越过邻居中线即换位
+    @State private var rowFrames: [UUID: CGRect] = [:]
+    @State private var draggingRow: UUID?
+    @State private var dragOffset: CGFloat = 0
+    /// 越线换位的累计补偿:视觉偏移 = 指针 ΔY − 已换位高度,换位瞬间零跳变
+    @State private var dragSwapShift: CGFloat = 0
+    private static let rowSpace = "hostRows"
+    /// LazyVStack 行间距,交换补偿时参与位移计算
+    private static let rowSpacing: CGFloat = 2
+
+    /// 搜索结果是跨空间的过滤视图,演示列表是假数据:都不让拖
+    private var reorderEnabled: Bool { !isSearching && !demoMode }
 
     @AppStorage(SettingsKeys.translucentChrome) private var translucentChrome = true
     @AppStorage(SettingsKeys.doubleClickNewConnection) private var doubleClickNewConnection = true
@@ -312,7 +333,7 @@ struct SidebarView: View {
 
     private func hostListPage(hosts: [Host], emptyText: String) -> some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
+            LazyVStack(alignment: .leading, spacing: Self.rowSpacing) {
                 if hosts.isEmpty {
                     Text(emptyText)
                         .font(.caption)
@@ -331,13 +352,9 @@ struct SidebarView: View {
                         // 连接;右键仍走 .contextMenu
                         .overlay {
                             PressMouseLayer(
-                                onPress: {
-                                    // 没开会话时单击即拨号:打点,双击的第二击在
-                                    // 双击间隔内看到该主机刚拨过号就不补开(否则
-                                    // 没开过的主机双击一次会攒出两条连接)
-                                    let dialed = activate(host)
-                                    if dialed { lastDial = (host.id, Date()) }
-                                },
+                                // 按下只选中/切到已有会话;没开会话时的拨号等松开且
+                                // 没拖动才做 —— 按住拖排不能顺手连上主机
+                                onPress: { preselect(host) },
                                 onCommandPress: {
                                     // ⌘ 点按总是新拨号;也打点,否则 ⌘ 双击的第二击
                                     //(clickCount==2 → onDoubleClick)看到刚开的会话会再开一条
@@ -359,13 +376,33 @@ struct SidebarView: View {
                                         return
                                     }
                                     connect(host)
+                                },
+                                onVerticalDragChanged: reorderEnabled
+                                    ? { rowDragChanged(host, in: hosts, deltaY: $0) } : nil,
+                                onDragEnded: { rowDragEnded(host) },
+                                onRelease: {
+                                    // 没开会话时单击即拨号:打点,双击的第二击在
+                                    // 双击间隔内看到该主机刚拨过号就不补开(否则
+                                    // 没开过的主机双击一次会攒出两条连接)
+                                    let dialed = activate(host)
+                                    if dialed { lastDial = (host.id, Date()) }
                                 }
                             )
                         }
                         .contextMenu { hostMenu(host) }
+                        .offset(y: draggingRow == host.id ? dragOffset : 0)
+                        .zIndex(draggingRow == host.id ? 1 : 0)
+                        .onGeometryChange(for: CGRect.self) {
+                            $0.frame(in: .named(Self.rowSpace))
+                        } action: { rowFrames[host.id] = $0 }
                     }
                 }
             }
+            // 拖排进行中即时换位不动画:换位动画期间行 frame 在飞,
+            // 越线判定会拿飞行中的坐标连环误换(与 Termite 同一护栏)
+            .animation(draggingRow == nil ? .spring(response: 0.25, dampingFraction: 0.9) : nil,
+                       value: hosts.map(\.id))
+            .coordinateSpace(name: Self.rowSpace)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
         }
@@ -594,6 +631,95 @@ struct SidebarView: View {
 
     // MARK: - 行为
 
+    /// 按下即响应的那一半:选中,已有会话就切过去(拨号留给松开,见 activate)
+    private func preselect(_ host: Host) {
+        sessionManager.selectedHostID = host.id
+        if let existing = sessionManager.sessions.first(where: { $0.spec.hostID == host.id }) {
+            sessionManager.focusPane(existing.id)
+        }
+    }
+
+    // MARK: - 拖排(issue #53)
+
+    private func rowDragChanged(_ host: Host, in hosts: [Host], deltaY: CGFloat) {
+        if draggingRow != host.id {
+            draggingRow = host.id
+            dragSwapShift = 0
+        }
+        dragOffset = deltaY - dragSwapShift
+        swapIfCrossedNeighbor(host, in: hosts)
+    }
+
+    private func rowDragEnded(_ host: Host) {
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.9)) {
+            dragOffset = 0
+        }
+        // 换位过程只改内存,落定再存一次(托管主机的 sortOrder 随 CloudKit 同步)
+        try? modelContext.save()
+        // 等落位动画放完再摘拖拽态(期间保持 zIndex 抬高;新拖动会自行接管)
+        let settled = host.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            if draggingRow == settled { draggingRow = nil }
+        }
+    }
+
+    /// 越线判定与换位:全部用本轮事件的旧布局坐标快照比较;换位后邻居的
+    /// 陈旧 frame 落在错误一侧,midY 校验自然拦下连环误换
+    private func swapIfCrossedNeighbor(_ host: Host, in hosts: [Host]) {
+        guard let myFrame = rowFrames[host.id],
+              let myIndex = hosts.firstIndex(where: { $0.id == host.id }) else { return }
+        let center = myFrame.midY + dragOffset
+
+        var target = myIndex
+        var shift: CGFloat = 0
+        var i = myIndex + 1
+        while i < hosts.count, let f = rowFrames[hosts[i].id],
+              f.midY > myFrame.midY, center > f.midY {
+            target = i
+            shift += f.height + Self.rowSpacing
+            i += 1
+        }
+        if target > myIndex {
+            reorder(host.id, relativeTo: hosts[target].id, after: true)
+            dragSwapShift += shift
+            dragOffset -= shift
+            return
+        }
+
+        i = myIndex - 1
+        while i >= 0, let f = rowFrames[hosts[i].id],
+              f.midY < myFrame.midY, center < f.midY {
+            target = i
+            shift += f.height + Self.rowSpacing
+            i -= 1
+        }
+        if target < myIndex {
+            reorder(host.id, relativeTo: hosts[target].id, after: false)
+            dragSwapShift -= shift
+            dragOffset += shift
+        }
+    }
+
+    /// 在全量列表上搬(拖拽两端必同属当前空间,别的空间里主机的相对位置不受影响),
+    /// 然后整体重编号:托管主机写 sortOrder,镜像主机另存本机
+    private func reorder(_ dragged: UUID, relativeTo targetID: UUID, after: Bool) {
+        var order = allHosts
+        guard dragged != targetID,
+              let from = order.firstIndex(where: { $0.id == dragged }) else { return }
+        let moving = order.remove(at: from)
+        guard let targetIndex = order.firstIndex(where: { $0.id == targetID }) else { return }
+        order.insert(moving, at: after ? targetIndex + 1 : targetIndex)
+
+        var mirrorOrder: [UUID: Int] = [:]
+        for (rank, host) in order.enumerated() {
+            if host.sortOrder != rank { host.sortOrder = rank }
+            if host.source == .sshConfig { mirrorOrder[host.id] = rank }
+        }
+        if !mirrorOrder.isEmpty { SSHConfigService.shared.saveMirrorOrder(mirrorOrder) }
+    }
+
+    // MARK: - 单击拨号
+
     /// 单击行 = 切到这台主机:已经开着就切过去,没开才拨号。
     /// (否则单击连接会让在侧栏上下点几下就攒出一堆同主机标签)
     /// 返回「本次调用是否真的拨了号」,供双击防误触打点。
@@ -729,7 +855,9 @@ struct SidebarView: View {
             username: host.username,
             authMethod: host.authMethod,
             privateKeyPath: host.privateKeyPath,
-            note: host.note
+            note: host.note,
+            // 落在原镜像主机的位置旁边,而不是跳到列表最前
+            sortOrder: host.sortOrder
         )
     }
 
