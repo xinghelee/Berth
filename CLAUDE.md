@@ -6,7 +6,9 @@
 
 - Swift + SwiftUI(AppKit 桥接终端视图),SPM 依赖管理
 - SSH: [Citadel](https://github.com/orlandos-nl/Citadel) **已 vendor 到 `vendor/Citadel`(基线 0.12.0)+ 打补丁**;nio-ssh fork 也 vendor 在 `vendor/swift-nio-ssh`。补丁让 RSA 用 rsa-sha2-512 签名,详见 `vendor/PATCHES.md`。升级需重新 vendor 并重放补丁
-- 终端模拟: [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) 1.14+(含 Metal GPU 渲染后端)
+- 终端模拟: [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) 1.99.6(钉死版本;含 Metal GPU 渲染后端)。
+  1.99 不再公开 `Terminal`,读缓冲区走 `TerminalBufferAccess.swift` 里的快照封装;
+  `BERTH_WINDOW_SNAPSHOT` 自截图(cacheDisplay)拍不到 1.99 的图层渲染,终端区域显示为白底,视觉验收用 `screencapture`
 - ⚠️ 最低系统 **macOS 15**(规格原定 14,但 Citadel 的 `withPTY`/`TTYOutput` API 标注 `@available(macOS 15.0+)`)
 
 ## RSA 密钥支持(已通过 vendor 补丁解决)

@@ -236,7 +236,7 @@ enum LocalShellAcceptanceTest {
 
     /// 让 shell 自报 `stty size`,与视图的 rows×cols 比对
     private static func winSizeVerdict(_ session: TerminalSession, label: String) async -> String {
-        let term = session.terminalView.getTerminal()
+        let term = session.terminalView.terminalDimensions
         let expected = "\(term.rows)_\(term.cols)"
         session.sendText("printf 'STTY_%s_%s\\n' $(stty size)\n")
         try? await Task.sleep(for: .seconds(1.2))
@@ -259,12 +259,12 @@ enum LocalShellAcceptanceTest {
     }
 
     private static func bufferText(_ session: TerminalSession) -> String {
-        let terminal = session.terminalView.getTerminal()
+        let terminal = session.terminalView
         return String(decoding: terminal.getBufferAsData(kind: .normal), as: UTF8.self)
     }
 
     private static func dump(_ session: TerminalSession, to path: String) {
-        let terminal = session.terminalView.getTerminal()
+        let terminal = session.terminalView
         try? terminal.getBufferAsData(kind: .normal).write(to: URL(fileURLWithPath: path + ".normal"))
     }
 }

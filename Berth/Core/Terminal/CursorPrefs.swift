@@ -22,7 +22,7 @@ enum CursorPrefs {
 
     @MainActor
     static func apply(to view: SwiftTerm.TerminalView) {
-        view.getTerminal().setCursorStyle(resolved())
+        view.setCursorStyle(resolved())
     }
 
     @MainActor

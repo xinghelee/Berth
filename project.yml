@@ -26,8 +26,9 @@ packages:
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm.git
     # 1.12+ 引入 Metal GPU 渲染后端(需 Xcode Metal Toolchain,已安装)。
-    # upToNextMinor:1.99.0 删了 getTerminal,from 会在全新解析时拉到它导致编译失败
-    minorVersion: 1.14.0
+    # 1.99 起解析/渲染移出主线程,Terminal 不再公开(getTerminal 已删),缓冲区只能读加锁快照,
+    # 见 Berth/Core/Terminal/TerminalBufferAccess.swift。1.99.x 仍在快速演进,钉死版本,升级前过一遍回归
+    exactVersion: 1.99.6
 
 targets:
   Berth:

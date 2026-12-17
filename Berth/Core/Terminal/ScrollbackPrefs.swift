@@ -1,4 +1,5 @@
 import Foundation
+import ObjectiveC
 import SwiftTerm
 
 /// 终端回滚缓冲行数(issue #52)。SwiftTerm 默认只有 500 行,长输出往上翻就丢了。
@@ -15,7 +16,9 @@ enum ScrollbackPrefs {
     /// 新建终端视图时设定
     @MainActor
     static func apply(to view: SwiftTerm.TerminalView) {
-        view.getTerminal().changeScrollback(resolved())
+        let lines = resolved()
+        view.changeScrollback(lines)
+        view.appliedScrollback = lines
     }
 
     #if os(macOS)
@@ -25,11 +28,22 @@ enum ScrollbackPrefs {
     static func growAllSessions() {
         let lines = resolved()
         for session in SessionManager.shared.sessions {
-            let terminal = session.terminalView.getTerminal()
-            if terminal.options.scrollback < lines {
-                terminal.changeScrollback(lines)
+            let view = session.terminalView
+            if view.appliedScrollback < lines {
+                view.changeScrollback(lines)
+                view.appliedScrollback = lines
             }
         }
     }
     #endif
+}
+
+/// SwiftTerm 1.99 不再能读回当前 scrollback,记下 Berth 最后设的值
+private var appliedScrollbackKey: UInt8 = 0
+
+extension SwiftTerm.TerminalView {
+    var appliedScrollback: Int {
+        get { (objc_getAssociatedObject(self, &appliedScrollbackKey) as? Int) ?? 0 }
+        set { objc_setAssociatedObject(self, &appliedScrollbackKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+    }
 }

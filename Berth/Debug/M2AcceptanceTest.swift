@@ -913,7 +913,7 @@ enum M2AcceptanceTest {
             return false
         }
         func screen(_ session: TerminalSession) -> String {
-            String(decoding: session.terminalView.getTerminal().getBufferAsData(kind: .normal), as: UTF8.self)
+            String(decoding: session.terminalView.getBufferAsData(kind: .normal), as: UTF8.self)
         }
 
         // 准备假 su(用 exec 通道,不经 PTY 回显)
@@ -1184,7 +1184,7 @@ enum M2AcceptanceTest {
         try? await Task.sleep(for: .seconds(1))
         auto.sendText("echo BERTH_KBDINT_$((40+2))\n")
         try? await Task.sleep(for: .seconds(1))
-        let terminal = auto.terminalView.getTerminal()
+        let terminal = auto.terminalView
         let text = String(decoding: terminal.getBufferAsData(kind: .normal), as: UTF8.self)
         let echoOK = text.contains("BERTH_KBDINT_42")
         log("AUTO_CONNECTED echo=\(echoOK)")
